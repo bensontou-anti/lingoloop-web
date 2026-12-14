@@ -190,6 +190,7 @@
 
   const state = {
     view: 'discover',
+    lastListView: 'discover',
     profile: null,
     videos: [],
     activeFilter: 'all',
@@ -269,12 +270,18 @@
     } catch (_) {}
   }
 
-  // ---------- Navigation & Theme ----------
+  const CHECK_ICON_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>';
+  const LOCK_ICON_SVG = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>';
+
+  // ---------- Navigation, Ambient Glow & Theme ----------
   function switchView(viewName) {
-    const targetView = viewName === 'lesson' ? 'lesson' : 'discover';
+    const targetView = viewName === 'lesson' ? 'lesson' : viewName === 'explore' ? 'explore' : 'discover';
     stopPlayback();
+    if (targetView === 'discover' || targetView === 'explore') {
+      state.lastListView = targetView;
+    }
     state.view = targetView;
-    ['discover', 'lesson'].forEach((v) => {
+    ['discover', 'explore', 'lesson'].forEach((v) => {
       const sec = $(`view-${v}`);
       if (sec) sec.hidden = v !== targetView;
     });
@@ -285,7 +292,7 @@
         else el.removeAttribute('aria-current');
       }
     });
-    if (targetView === 'discover') {
+    if (targetView === 'explore' || targetView === 'discover') {
       loadDiscover();
     } else if (targetView === 'lesson') {
       if (!state.currentVideo && state.videos.length > 0) {
@@ -296,12 +303,29 @@
   }
 
   function initTheme() {
-    const saved = localStorage.getItem('lingoloop_theme') || 'light';
-    if (saved === 'dark') document.documentElement.classList.add('dark');
+    const saved = localStorage.getItem('lingoloop_theme') || 'dark';
+    if (saved === 'light') document.documentElement.classList.remove('dark');
+    else document.documentElement.classList.add('dark');
     $('theme-toggle-btn')?.addEventListener('click', () => {
       const isDark = document.documentElement.classList.toggle('dark');
       localStorage.setItem('lingoloop_theme', isDark ? 'dark' : 'light');
     });
+  }
+
+  function initAmbientGlow() {
+    const glow = $('ambient-glow');
+    const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (!glow || reduced) return;
+    document.addEventListener(
+      'pointermove',
+      (e) => {
+        const xPct = `${((e.clientX / Math.max(1, window.innerWidth)) * 100).toFixed(1)}%`;
+        const yPct = `${((e.clientY / Math.max(1, window.innerHeight)) * 100).toFixed(1)}%`;
+        glow.style.setProperty('--glow-x', xPct);
+        glow.style.setProperty('--glow-y', yPct);
+      },
+      { passive: true }
+    );
   }
 
   // ---------- Profile, Preferences Modal & Gemini Health ----------
@@ -333,10 +357,19 @@
     const nativeName = LANG_NAMES[p.native_lang] || p.native_lang;
     const targetName = LANG_NAMES[p.target_lang] || p.target_lang;
     if ($('header-lang-label')) $('header-lang-label').textContent = `${nativeName} → ${targetName} · ${p.cefr_level}`;
-    if ($('strip-native')) $('strip-native').textContent = nativeName;
-    if ($('strip-target')) $('strip-target').textContent = targetName;
-    if ($('strip-cefr')) $('strip-cefr').textContent = p.cefr_level;
-    $('strip-phonetics-toggle')?.setAttribute('aria-checked', String(p.show_phonetics));
+    if ($('setup-native-select')) $('setup-native-select').value = p.native_lang;
+    const sidebarTarget = p.target_lang === 'zh-Hant' ? 'zh-Hans' : p.target_lang;
+    $('setup-target-menu')?.querySelectorAll('.target-lang-item').forEach((btn) => {
+      btn.setAttribute('aria-pressed', String(btn.getAttribute('data-target-lang') === sidebarTarget));
+    });
+    $('setup-cefr-menu')?.querySelectorAll('.cefr-item').forEach((btn) => {
+      const match = btn.getAttribute('data-cefr') === p.cefr_level;
+      btn.setAttribute('aria-pressed', String(match));
+      if (match && $('setup-cefr-desc')) {
+        $('setup-cefr-desc').textContent = btn.getAttribute('data-desc') || '';
+      }
+    });
+    $('setup-phonetics-toggle')?.setAttribute('aria-checked', String(p.show_phonetics));
     $('lesson-phonetics-toggle')?.setAttribute('aria-checked', String(p.show_phonetics));
     updateSourceModeLabels();
     syncProfileForms();
@@ -661,7 +694,7 @@
         const badge = s.session3_done ? '✓' : `${fmtSec(s.start_sec)}–${fmtSec(s.end_sec)}`;
         return `<button type="button" class="segment-btn ${active ? 'is-selected' : ''}" data-seg-idx="${idx}">
           <span>${escapeHtml(s.title)}</span>
-          <span style="font-family: var(--font-mono); font-size: 11px;">${badge}</span>
+          <span style="font-family: var(--font-mono); font-size: 11px; white-space: nowrap; flex-shrink: 0;">${badge}</span>
         </button>`;
       })
       .join('');
@@ -689,16 +722,16 @@
       btn.classList.remove('is-active', 'is-locked', 'is-done');
       if (!st.unlocked) {
         btn.classList.add('is-locked');
-        if (badge) badge.textContent = '🔒';
+        if (badge) badge.innerHTML = LOCK_ICON_SVG;
         sub.textContent = 'Locked';
       } else if (st.n === state.watchStage) {
         btn.classList.add('is-active');
-        if (badge) badge.textContent = st.done ? '✓' : String(st.n);
+        if (badge) badge.innerHTML = st.done ? CHECK_ICON_SVG : String(st.n);
         sub.textContent = st.n === 4 ? (st.done ? 'Completed' : 'Ready') : `${Math.round(st.pct)}% / 90%`;
       } else if (st.done) {
         btn.classList.add('is-done');
-        if (badge) badge.textContent = '✓';
-        sub.textContent = 'Done';
+        if (badge) badge.innerHTML = CHECK_ICON_SVG;
+        sub.textContent = 'Completed';
       } else {
         if (badge) badge.textContent = String(st.n);
         sub.textContent = st.n === 4 ? 'Ready' : `${Math.round(st.pct)}% / 90%`;
@@ -1338,7 +1371,40 @@
     $('header-lang-pill')?.addEventListener('click', openOnboardingModal);
     $('edit-preferences-btn')?.addEventListener('click', openOnboardingModal);
     $('onb-close-btn')?.addEventListener('click', closeOnboardingModal);
-    $('back-to-discover-btn')?.addEventListener('click', () => switchView('discover'));
+    $('back-to-discover-btn')?.addEventListener('click', () => switchView(state.lastListView || 'explore'));
+
+    // Discover Lesson Setup sidebar controls
+    $('setup-native-select')?.addEventListener('change', async (e) => {
+      try {
+        await saveProfilePayload({ native_lang: e.target.value, onboarding_completed: true });
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+
+    $('setup-target-menu')?.querySelectorAll('.target-lang-item').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const nextTarget = btn.getAttribute('data-target-lang');
+        if (!nextTarget) return;
+        try {
+          await saveProfilePayload({ target_lang: nextTarget, onboarding_completed: true });
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+    });
+
+    $('setup-cefr-menu')?.querySelectorAll('.cefr-item').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const nextCefr = btn.getAttribute('data-cefr');
+        if (!nextCefr) return;
+        try {
+          await saveProfilePayload({ cefr_level: nextCefr, onboarding_completed: true });
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+    });
 
     $('toggle-advanced-ingest')?.addEventListener('click', () => {
       const panel = $('yt-advanced-panel');
@@ -1358,8 +1424,8 @@
     });
     $('ingest-target-lang')?.addEventListener('change', updateSourceModeLabels);
 
-    // Phonetics toggles (Discover strip & Lesson stage)
-    [$('strip-phonetics-toggle'), $('lesson-phonetics-toggle')].filter(Boolean).forEach((btn) => {
+    // Phonetics toggles (Discover setup sidebar & Lesson stage)
+    [$('setup-phonetics-toggle'), $('lesson-phonetics-toggle')].filter(Boolean).forEach((btn) => {
       btn.addEventListener('click', async () => {
         const nextVal = !(state.profile?.show_phonetics ?? true);
         await saveProfilePayload({ show_phonetics: nextVal });
@@ -1367,7 +1433,7 @@
       });
     });
 
-    // Interest filter chips on Discover
+    // Interest filter chips on Explore
     $('interest-filter-row')?.querySelectorAll('.chip-btn').forEach((chip) => {
       chip.addEventListener('click', () => {
         state.activeFilter = chip.getAttribute('data-filter') || 'all';
@@ -1499,6 +1565,7 @@
 
   async function boot() {
     initTheme();
+    initAmbientGlow();
     bindEvents();
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('/sw.js').catch(() => {});

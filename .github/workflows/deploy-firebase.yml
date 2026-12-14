@@ -47,6 +47,6 @@ jobs:
           repoToken: ${{ secrets.GITHUB_TOKEN }}
           firebaseServiceAccount: ${{ secrets.GCP_SA_KEY }}
           projectId: ${{ vars.FIREBASE_PROJECT_ID || 'language-learning-b2214' }}
-          channelId: live
+          channelId: ${{ github.ref_name == 'main' && 'live' || 'internal-test' }}
         env:
           FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}

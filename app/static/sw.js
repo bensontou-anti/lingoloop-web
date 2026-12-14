@@ -1,4 +1,4 @@
-const CACHE_NAME = 'lingoloop-v1';
+const CACHE_NAME = 'lingoloop-v2';
 const SHELL_ASSETS = [
   '/',
   '/manifest.json',

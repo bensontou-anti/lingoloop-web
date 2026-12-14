@@ -30,7 +30,7 @@ In your GitHub repository settings:
 1. Add Repository Secrets: `GCP_SA_KEY` (service account JSON with Cloud Run Admin + Firebase Hosting Admin) or `FIREBASE_TOKEN`, and optionally `GEMINI_API_KEY`.
 2. Run the **Test & Deploy to Firebase** workflow (or push to `main`).
 
-### Option B — Manual CLI
+### Option B — Manual CLI (Internal Testing Channel or Live)
 ```bash
 gcloud run deploy lingoloop-api \
   --source . \
@@ -39,5 +39,9 @@ gcloud run deploy lingoloop-api \
   --allow-unauthenticated \
   --set-env-vars GEMINI_API_KEY="YOUR_KEY",LINGOLOOP_DB_PATH=/tmp/lingoloop.db
 
+# Internal testing preview URL (expires in 14 days):
+firebase hosting:channel:deploy internal-test --expires 14d --project language-learning-b2214
+
+# Or deploy to live production hosting:
 firebase deploy --only hosting --project language-learning-b2214
 ```
