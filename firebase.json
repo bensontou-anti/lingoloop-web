@@ -1,7 +1,9 @@
 {
   "hosting": {
-    "public": "app/static",
+    "public": "app",
     "ignore": [
+      "**/*.py",
+      "**/__pycache__/**",
       "firebase.json",
       "**/.*",
       "**/node_modules/**"
@@ -15,15 +17,16 @@
         }
       },
       {
-        "source": "/health",
-        "run": {
-          "serviceId": "lingoloop-api",
-          "region": "us-central1"
-        }
+        "source": "/manifest.json",
+        "destination": "/static/manifest.json"
+      },
+      {
+        "source": "/sw.js",
+        "destination": "/static/sw.js"
       },
       {
         "source": "**",
-        "destination": "/index.html"
+        "destination": "/static/index.html"
       }
     ]
   }
