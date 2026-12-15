@@ -1,5 +1,8 @@
+import hashlib
+import hmac
 import json
 import os
+import secrets
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -12,9 +15,33 @@ DB_PATH = Path(
     )
 )
 
+DEFAULT_INTERESTS = ["daily", "cooking", "tech", "travel"]
+GUEST_USER_ID = "guest"
+TEST_USER_ID = "test-learner"
+TEST_USER_EMAIL = "test@lingoloop.app"
+TEST_USER_PASSWORD = "lingoloop123"
+TEST_USER_DISPLAY_NAME = "Alex (Test Learner)"
+
 
 def utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def hash_password(password: str) -> str:
+    salt = secrets.token_hex(16)
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 100_000)
+    return f"pbkdf2_sha256${salt}${dk.hex()}"
+
+
+def verify_password(password: str, stored_hash: str) -> bool:
+    if not stored_hash or not isinstance(stored_hash, str):
+        return False
+    parts = stored_hash.split("$")
+    if len(parts) != 3 or parts[0] != "pbkdf2_sha256":
+        return False
+    _, salt, expected_hex = parts
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 100_000)
+    return hmac.compare_digest(dk.hex(), expected_hex)
 
 
 def get_conn() -> sqlite3.Connection:
@@ -42,6 +69,29 @@ def init_db() -> None:
                 updated_at TEXT NOT NULL
             );
 
+            CREATE TABLE IF NOT EXISTS users (
+                id TEXT PRIMARY KEY,
+                email TEXT UNIQUE NOT NULL,
+                display_name TEXT NOT NULL,
+                password_hash TEXT NOT NULL,
+                native_lang TEXT NOT NULL DEFAULT 'en',
+                target_lang TEXT NOT NULL DEFAULT 'zh-Hans',
+                cefr_level TEXT NOT NULL DEFAULT 'B1',
+                chinese_script TEXT NOT NULL DEFAULT 'simplified',
+                show_phonetics INTEGER NOT NULL DEFAULT 1,
+                interests TEXT NOT NULL DEFAULT '["daily","cooking","tech","travel"]',
+                onboarding_completed INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS auth_sessions (
+                token TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                created_at TEXT NOT NULL,
+                expires_at TEXT NOT NULL
+            );
+
             CREATE TABLE IF NOT EXISTS videos (
                 id TEXT PRIMARY KEY,
                 youtube_id TEXT NOT NULL,
@@ -55,6 +105,7 @@ def init_db() -> None:
                 category TEXT NOT NULL,
                 duration_sec INTEGER NOT NULL,
                 is_starter INTEGER NOT NULL DEFAULT 0,
+                owner_user_id TEXT,
                 created_at TEXT NOT NULL
             );
 
@@ -78,6 +129,25 @@ def init_db() -> None:
                 session2_score INTEGER NOT NULL DEFAULT 0,
                 session3_score INTEGER NOT NULL DEFAULT 0,
                 updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS user_segment_progress (
+                user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                segment_id TEXT NOT NULL REFERENCES video_segments(id) ON DELETE CASCADE,
+                watch1_pct REAL NOT NULL DEFAULT 0,
+                watch2_pct REAL NOT NULL DEFAULT 0,
+                watch3_pct REAL NOT NULL DEFAULT 0,
+                watch1_buckets TEXT NOT NULL DEFAULT '[]',
+                watch2_buckets TEXT NOT NULL DEFAULT '[]',
+                watch3_buckets TEXT NOT NULL DEFAULT '[]',
+                session1_done INTEGER NOT NULL DEFAULT 0,
+                session2_done INTEGER NOT NULL DEFAULT 0,
+                session3_done INTEGER NOT NULL DEFAULT 0,
+                session1_score INTEGER NOT NULL DEFAULT 0,
+                session2_score INTEGER NOT NULL DEFAULT 0,
+                session3_score INTEGER NOT NULL DEFAULT 0,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (user_id, segment_id)
             );
 
             CREATE TABLE IF NOT EXISTS subtitle_lines (
@@ -114,12 +184,35 @@ def init_db() -> None:
                 next_review_at TEXT,
                 created_at TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS user_vocab_progress (
+                user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                vocab_id TEXT NOT NULL REFERENCES vocabulary_items(id) ON DELETE CASCADE,
+                ease_factor REAL NOT NULL DEFAULT 2.5,
+                interval_days INTEGER NOT NULL DEFAULT 0,
+                repetitions INTEGER NOT NULL DEFAULT 0,
+                mastery_level INTEGER NOT NULL DEFAULT 0,
+                next_review_at TEXT,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (user_id, vocab_id)
+            );
             """
         )
 
-        # Ensure default profile exists
-        row = conn.execute("SELECT id FROM user_profile WHERE id = 1").fetchone()
-        if not row:
+        # Safe column migrations for existing DBs
+        video_cols = {row["name"] for row in conn.execute("PRAGMA table_info(videos)").fetchall()}
+        if "owner_user_id" not in video_cols:
+            conn.execute("ALTER TABLE videos ADD COLUMN owner_user_id TEXT")
+        if "caption_source" not in video_cols:
+            conn.execute("ALTER TABLE videos ADD COLUMN caption_source TEXT NOT NULL DEFAULT ''")
+        if "caption_lang" not in video_cols:
+            conn.execute("ALTER TABLE videos ADD COLUMN caption_lang TEXT NOT NULL DEFAULT ''")
+
+        now = utc_now_iso()
+
+        # Ensure default legacy user_profile row exists
+        profile_row = conn.execute("SELECT * FROM user_profile WHERE id = 1").fetchone()
+        if not profile_row:
             conn.execute(
                 """
                 INSERT INTO user_profile (
@@ -127,13 +220,183 @@ def init_db() -> None:
                     show_phonetics, interests, onboarding_completed, updated_at
                 ) VALUES (1, 'en', 'zh-Hans', 'B1', 'simplified', 1, ?, 0, ?)
                 """,
-                (json.dumps(["daily", "cooking", "tech", "travel"]), utc_now_iso()),
+                (json.dumps(DEFAULT_INTERESTS), now),
             )
+            profile_row = conn.execute("SELECT * FROM user_profile WHERE id = 1").fetchone()
 
         # Seed starter lessons if videos table is empty
         count = conn.execute("SELECT COUNT(*) AS c FROM videos").fetchone()["c"]
         if count == 0:
             _seed_starter_videos(conn)
+
+        # Ensure fallback guest user exists (preserving any existing user_profile settings)
+        guest_row = conn.execute("SELECT id FROM users WHERE id = ?", (GUEST_USER_ID,)).fetchone()
+        if not guest_row:
+            conn.execute(
+                """
+                INSERT INTO users (
+                    id, email, display_name, password_hash, native_lang, target_lang,
+                    cefr_level, chinese_script, show_phonetics, interests,
+                    onboarding_completed, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    GUEST_USER_ID,
+                    "guest@lingoloop.local",
+                    "Guest",
+                    hash_password(secrets.token_hex(24)),
+                    profile_row["native_lang"],
+                    profile_row["target_lang"],
+                    profile_row["cefr_level"],
+                    profile_row["chinese_script"],
+                    profile_row["show_phonetics"],
+                    profile_row["interests"],
+                    profile_row["onboarding_completed"],
+                    now,
+                    profile_row["updated_at"],
+                ),
+            )
+
+        # Seed/migrate guest progress if not yet populated
+        guest_seg_cnt = conn.execute(
+            "SELECT COUNT(*) AS c FROM user_segment_progress WHERE user_id = ?",
+            (GUEST_USER_ID,),
+        ).fetchone()["c"]
+        if guest_seg_cnt == 0:
+            existing_segs = conn.execute(
+                """
+                SELECT * FROM video_segments
+                WHERE watch1_pct > 0 OR watch2_pct > 0 OR watch3_pct > 0
+                   OR session1_done = 1 OR session2_done = 1 OR session3_done = 1
+                """
+            ).fetchall()
+            for s in existing_segs:
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO user_segment_progress (
+                        user_id, segment_id, watch1_pct, watch2_pct, watch3_pct,
+                        watch1_buckets, watch2_buckets, watch3_buckets,
+                        session1_done, session2_done, session3_done,
+                        session1_score, session2_score, session3_score, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        GUEST_USER_ID,
+                        s["id"],
+                        s["watch1_pct"],
+                        s["watch2_pct"],
+                        s["watch3_pct"],
+                        s["watch1_buckets"],
+                        s["watch2_buckets"],
+                        s["watch3_buckets"],
+                        s["session1_done"],
+                        s["session2_done"],
+                        s["session3_done"],
+                        s["session1_score"],
+                        s["session2_score"],
+                        s["session3_score"],
+                        s["updated_at"],
+                    ),
+                )
+
+        guest_vocab_cnt = conn.execute(
+            "SELECT COUNT(*) AS c FROM user_vocab_progress WHERE user_id = ?",
+            (GUEST_USER_ID,),
+        ).fetchone()["c"]
+        if guest_vocab_cnt == 0:
+            seeded_vocabs = conn.execute(
+                "SELECT * FROM vocabulary_items WHERE next_review_at IS NOT NULL OR repetitions > 0 OR mastery_level > 0"
+            ).fetchall()
+            for v in seeded_vocabs:
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO user_vocab_progress (
+                        user_id, vocab_id, ease_factor, interval_days,
+                        repetitions, mastery_level, next_review_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        GUEST_USER_ID,
+                        v["id"],
+                        v["ease_factor"],
+                        v["interval_days"],
+                        v["repetitions"],
+                        v["mastery_level"],
+                        v["next_review_at"],
+                        now,
+                    ),
+                )
+
+        # Seed test login account with initial learning progress
+        test_row = conn.execute("SELECT id FROM users WHERE id = ?", (TEST_USER_ID,)).fetchone()
+        if not test_row:
+            conn.execute(
+                """
+                INSERT INTO users (
+                    id, email, display_name, password_hash, native_lang, target_lang,
+                    cefr_level, chinese_script, show_phonetics, interests,
+                    onboarding_completed, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, 'en', 'zh-Hans', 'B1', 'simplified', 1, ?, 1, ?, ?)
+                """,
+                (
+                    TEST_USER_ID,
+                    TEST_USER_EMAIL,
+                    TEST_USER_DISPLAY_NAME,
+                    hash_password(TEST_USER_PASSWORD),
+                    json.dumps(DEFAULT_INTERESTS),
+                    now,
+                    now,
+                ),
+            )
+
+        # Seed initial progress for test-learner on taipei-coffee-seg-1
+        taipei_seg = conn.execute(
+            "SELECT id FROM video_segments WHERE id = 'taipei-coffee-seg-1'"
+        ).fetchone()
+        if taipei_seg:
+            test_seg_cnt = conn.execute(
+                "SELECT COUNT(*) AS c FROM user_segment_progress WHERE user_id = ?",
+                (TEST_USER_ID,),
+            ).fetchone()["c"]
+            if test_seg_cnt == 0:
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO user_segment_progress (
+                        user_id, segment_id, watch1_pct, watch2_pct, watch3_pct,
+                        watch1_buckets, watch2_buckets, watch3_buckets,
+                        session1_done, session2_done, session3_done,
+                        session1_score, session2_score, session3_score, updated_at
+                    ) VALUES (?, 'taipei-coffee-seg-1', 100.0, 60.0, 0.0, ?, ?, '[]', 0, 0, 0, 0, 0, 0, ?)
+                    """,
+                    (
+                        TEST_USER_ID,
+                        json.dumps(list(range(75))),
+                        json.dumps(list(range(45))),
+                        now,
+                    ),
+                )
+
+        test_vocab_cnt = conn.execute(
+            "SELECT COUNT(*) AS c FROM user_vocab_progress WHERE user_id = ?",
+            (TEST_USER_ID,),
+        ).fetchone()["c"]
+        if test_vocab_cnt == 0:
+            due_past = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()
+            due_future = (datetime.now(timezone.utc) + timedelta(days=3)).isoformat()
+            for vid_id, ef, ivl, reps, mastery, next_rev in (
+                ("taipei-coffee-seg-1-w-1", 2.6, 6, 3, 3, due_future),
+                ("taipei-coffee-seg-1-w-2", 2.5, 1, 1, 1, due_past),
+            ):
+                if conn.execute("SELECT id FROM vocabulary_items WHERE id = ?", (vid_id,)).fetchone():
+                    conn.execute(
+                        """
+                        INSERT OR IGNORE INTO user_vocab_progress (
+                            user_id, vocab_id, ease_factor, interval_days,
+                            repetitions, mastery_level, next_review_at, updated_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (TEST_USER_ID, vid_id, ef, ivl, reps, mastery, next_rev, now),
+                    )
 
         conn.commit()
     finally:

@@ -83,7 +83,7 @@ def _parse_timestamp(ts: str) -> float:
 
 
 def parse_transcript_text(raw_text: str) -> list[dict[str, Any]]:
-    text = (raw_text or "").strip()
+    text = (raw_text or "").replace("\r\n", "\n").replace("\r", "\n").strip()
     if not text:
         return []
 
@@ -104,18 +104,29 @@ def parse_transcript_text(raw_text: str) -> list[dict[str, Any]]:
         if lines:
             return lines
 
-    # Try `[0:12] text` or `0:12 text`
+    # Try `[0:12] text`, `0:12 text`, or YouTube sidebar two-line `0:12\ntext`
     ts_line_pattern = re.compile(r"^\[?(\d{1,2}:\d{2}(?::\d{2})?)\]?\s+(.+)$")
-    ts_rows = []
+    ts_only_pattern = re.compile(r"^\[?(\d{1,2}:\d{2}(?::\d{2})?)\]?$")
+    ts_rows: list[tuple[float, str]] = []
     raw_lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
-    for ln in raw_lines:
+    idx = 0
+    while idx < len(raw_lines):
+        ln = raw_lines[idx]
         m = ts_line_pattern.match(ln)
         if m:
             ts_rows.append((_parse_timestamp(m.group(1)), m.group(2).strip()))
+            idx += 1
+            continue
+        m_only = ts_only_pattern.match(ln)
+        if m_only and idx + 1 < len(raw_lines) and not ts_only_pattern.match(raw_lines[idx + 1]):
+            ts_rows.append((_parse_timestamp(m_only.group(1)), raw_lines[idx + 1].strip()))
+            idx += 2
+            continue
+        idx += 1
     if ts_rows:
         out = []
-        for idx, (s, body) in enumerate(ts_rows):
-            e = ts_rows[idx + 1][0] if idx + 1 < len(ts_rows) else s + 8.0
+        for i, (s, body) in enumerate(ts_rows):
+            e = ts_rows[i + 1][0] if i + 1 < len(ts_rows) else s + 8.0
             out.append({"start_sec": round(s, 2), "end_sec": round(max(e, s + 2.0), 2), "target_text": body})
         return out
 
@@ -131,32 +142,367 @@ def parse_transcript_text(raw_text: str) -> list[dict[str, Any]]:
 
 
 def _normalize_yt_lang(code: str, fallback: str) -> str:
-    c = (code or "").lower()
+    raw = (code or "").strip()
+    if not raw:
+        return fallback
+    c = raw.lower()
     if c.startswith("nl"):
         return "nl"
     if c.startswith("en"):
         return "en"
-    if c in ("yue", "zh-hk"):
+    if c in ("yue", "zh-hk", "zh-yue"):
         return "yue"
-    if c in ("zh-hant", "zh-tw"):
+    if c in ("zh-hant", "zh-tw") or c.startswith("zh-hant-"):
         return "zh-Hant"
     if c.startswith("zh"):
         return "zh-Hans"
-    return fallback
+    return raw
+
+
+_YT_BROWSER_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    ),
+    "Accept-Language": "en-US,en;q=0.9",
+    "Cookie": "CONSENT=YES+cb.20210328-17-p0.en+FX+999; SOCS=CAISHAgBEhJnd3NfMjAyNDAxMDAtMF9SQzEaAmVuIAEaBgiA_LyuBg",
+}
+
+_INNERTUBE_CLIENTS: list[tuple[dict[str, Any], dict[str, str]]] = [
+    (
+        {
+            "clientName": "ANDROID",
+            "clientVersion": "20.10.38",
+            "androidSdkVersion": 30,
+            "hl": "en",
+            "gl": "US",
+        },
+        {
+            "Content-Type": "application/json",
+            "User-Agent": "com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip",
+            "Accept-Language": "en-US,en;q=0.9",
+        },
+    ),
+    (
+        {
+            "clientName": "IOS",
+            "clientVersion": "20.10.4",
+            "deviceModel": "iPhone16,2",
+            "hl": "en",
+            "gl": "US",
+        },
+        {
+            "Content-Type": "application/json",
+            "User-Agent": "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3 like Mac OS X)",
+            "Accept-Language": "en-US,en;q=0.9",
+        },
+    ),
+    (
+        {
+            "clientName": "WEB",
+            "clientVersion": "2.20250101.00.00",
+            "hl": "en",
+            "gl": "US",
+        },
+        {
+            "Content-Type": "application/json",
+            "User-Agent": _YT_BROWSER_HEADERS["User-Agent"],
+            "Accept-Language": "en-US,en;q=0.9",
+        },
+    ),
+]
+
+
+def _is_asr_track(track: dict[str, Any]) -> bool:
+    kind = str(track.get("kind") or "").strip().lower()
+    vss_id = str(track.get("vssId") or "").strip().lower()
+    return kind == "asr" or vss_id.startswith("a.")
+
+
+def _extract_caption_tracks_from_player_json(player_data: Any) -> list[dict[str, Any]]:
+    if not isinstance(player_data, dict):
+        return []
+    captions_obj = player_data.get("captions")
+    if isinstance(captions_obj, dict):
+        renderer = captions_obj.get("playerCaptionsTracklistRenderer")
+        if isinstance(renderer, dict) and isinstance(renderer.get("captionTracks"), list):
+            return [t for t in renderer["captionTracks"] if isinstance(t, dict)]
+    if isinstance(player_data.get("captionTracks"), list):
+        return [t for t in player_data["captionTracks"] if isinstance(t, dict)]
+    return []
+
+
+def _extract_video_details(player_data: Any) -> tuple[str | None, str | None, str | None]:
+    if not isinstance(player_data, dict):
+        return None, None, None
+    details = player_data.get("videoDetails")
+    if not isinstance(details, dict):
+        return None, None, None
+    title = details.get("title") or None
+    channel = details.get("author") or None
+    thumb = None
+    thumbs = (details.get("thumbnail") or {}).get("thumbnails")
+    if isinstance(thumbs, list) and thumbs:
+        last = thumbs[-1]
+        if isinstance(last, dict):
+            thumb = last.get("url") or None
+    return title, channel, thumb
+
+
+def _extract_player_response_from_html(page_html: str) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+    decoder = json.JSONDecoder()
+    for pat in (
+        r"(?:var\s+ytInitialPlayerResponse|window\[['\"]ytInitialPlayerResponse['\"]\]|ytInitialPlayerResponse)\s*=\s*\{",
+    ):
+        for m in re.finditer(pat, page_html):
+            try:
+                obj, _ = decoder.raw_decode(page_html, m.end() - 1)
+                if isinstance(obj, dict):
+                    tracks = _extract_caption_tracks_from_player_json(obj)
+                    return obj, tracks
+            except Exception:
+                continue
+
+    for m in re.finditer(r'"captions"\s*:\s*\{', page_html):
+        try:
+            obj, _ = decoder.raw_decode(page_html, m.end() - 1)
+            if isinstance(obj, dict):
+                tracks = _extract_caption_tracks_from_player_json({"captions": obj})
+                if tracks:
+                    return None, tracks
+        except Exception:
+            continue
+
+    for m in re.finditer(r'"captionTracks"\s*:\s*\[', page_html):
+        try:
+            arr, _ = decoder.raw_decode(page_html, m.end() - 1)
+            if isinstance(arr, list):
+                tracks = [t for t in arr if isinstance(t, dict)]
+                if tracks:
+                    return None, tracks
+        except Exception:
+            continue
+
+    return None, []
+
+
+def _fetch_innertube_player(video_id: str) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+    url = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false"
+    best_player: dict[str, Any] | None = None
+    for client_ctx, headers in _INNERTUBE_CLIENTS:
+        payload = {
+            "context": {"client": client_ctx},
+            "videoId": video_id,
+            "contentCheckOk": True,
+            "racyCheckOk": True,
+        }
+        try:
+            req = urllib.request.Request(
+                url,
+                data=json.dumps(payload).encode("utf-8"),
+                headers=headers,
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=6) as resp:
+                data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+            if isinstance(data, dict):
+                if best_player is None and data.get("videoDetails"):
+                    best_player = data
+                tracks = _extract_caption_tracks_from_player_json(data)
+                if tracks:
+                    return data, tracks
+        except Exception:
+            continue
+    return best_player, []
+
+
+def _fetch_timedtext_track_list(video_id: str) -> list[dict[str, Any]]:
+    list_url = f"https://www.youtube.com/api/timedtext?type=list&v={urllib.parse.quote(video_id)}"
+    try:
+        req = urllib.request.Request(list_url, headers=_YT_BROWSER_HEADERS)
+        with urllib.request.urlopen(req, timeout=6) as resp:
+            xml_bytes = resp.read()
+        root = ET.fromstring(xml_bytes)
+        tracks: list[dict[str, Any]] = []
+        for elem in root.findall(".//track"):
+            lang_code = (elem.attrib.get("lang_code") or "").strip()
+            if not lang_code:
+                continue
+            name = elem.attrib.get("name") or ""
+            kind = (elem.attrib.get("kind") or "").strip()
+            params: dict[str, str] = {"v": video_id, "lang": lang_code}
+            if name:
+                params["name"] = name
+            if kind:
+                params["kind"] = kind
+            base_url = f"https://www.youtube.com/api/timedtext?{urllib.parse.urlencode(params)}"
+            tracks.append(
+                {
+                    "languageCode": lang_code,
+                    "kind": kind,
+                    "baseUrl": base_url,
+                    "name": {"simpleText": elem.attrib.get("lang_original") or name},
+                }
+            )
+        return tracks
+    except Exception:
+        return []
+
+
+def select_caption_track(tracks: list[dict[str, Any]], preferred_lang: str) -> dict[str, Any] | None:
+    ranked = _rank_caption_tracks(tracks, preferred_lang)
+    return ranked[0] if ranked else None
+
+
+def _rank_caption_tracks(tracks: list[dict[str, Any]], preferred_lang: str) -> list[dict[str, Any]]:
+    valid = [tr for tr in tracks if isinstance(tr, dict) and tr.get("baseUrl")]
+    if not valid:
+        return []
+
+    pref = (preferred_lang or "en").strip().lower()
+    exact_aliases_map = {
+        "zh-hans": ("zh-hans", "zh-cn", "zh-sg"),
+        "zh-hant": ("zh-hant", "zh-tw"),
+        "yue": ("yue", "zh-hk", "zh-yue"),
+        "nl": ("nl",),
+        "en": ("en",),
+    }
+    pref_aliases = exact_aliases_map.get(pref, (pref,))
+
+    def _base(code: str) -> str:
+        c = (code or "").strip().lower()
+        if c in ("yue", "zh-hk", "zh-yue"):
+            return "zh"
+        return c.split("-")[0] if c else ""
+
+    pref_base = _base(pref)
+
+    def _score(item: tuple[int, dict[str, Any]]) -> tuple[int, int, int]:
+        idx, tr = item
+        code = str(tr.get("languageCode") or "").strip().lower()
+        is_asr = _is_asr_track(tr)
+        # Tier 0: exact preferred_lang manual
+        if code == pref and not is_asr:
+            return (0, 0, idx)
+        # Tier 1: exact canonical alias manual (e.g. zh-CN for zh-Hans, zh-TW for zh-Hant, zh-HK for yue)
+        if code in pref_aliases and not is_asr:
+            return (1, pref_aliases.index(code), idx)
+        # Tier 2: exact preferred_lang ASR
+        if code == pref and is_asr:
+            return (2, 0, idx)
+        # Tier 3: exact canonical alias ASR
+        if code in pref_aliases and is_asr:
+            return (3, pref_aliases.index(code), idx)
+        # Tier 4: base language match manual (zh for zh-Hans/zh-Hant, en for en-US/en-GB, nl for nl-NL)
+        if pref_base and _base(code) == pref_base and not is_asr:
+            return (4, 0 if code == pref_base else 1, idx)
+        # Tier 5: base language match ASR
+        if pref_base and _base(code) == pref_base and is_asr:
+            return (5, 0 if code == pref_base else 1, idx)
+        # Tier 6: fallback to first available manual caption track
+        if not is_asr:
+            return (6, 0, idx)
+        # Tier 7: fallback to first available ASR caption track
+        return (7, 0, idx)
+
+    return [tr for _, tr in sorted(enumerate(valid), key=_score)]
+
+
+def _parse_youtube_captions_payload(raw_bytes: bytes) -> list[dict[str, Any]]:
+    if not raw_bytes:
+        return []
+    stripped = raw_bytes.lstrip(b"\xef\xbb\xbf \t\r\n")
+    if not stripped:
+        return []
+
+    # 1. JSON3 format: {"events": [{"tStartMs": ..., "dDurationMs": ..., "segs": [{"utf8": "..."}]}]}
+    if stripped.startswith(b"{"):
+        try:
+            data = json.loads(stripped.decode("utf-8", errors="ignore"))
+            events = data.get("events") if isinstance(data, dict) else None
+            if isinstance(events, list):
+                out: list[dict[str, Any]] = []
+                for ev in events:
+                    if not isinstance(ev, dict):
+                        continue
+                    segs = ev.get("segs")
+                    start_ms = ev.get("tStartMs")
+                    if not isinstance(segs, list) or start_ms is None:
+                        continue
+                    raw_txt = "".join(str(seg.get("utf8", "")) for seg in segs if isinstance(seg, dict))
+                    txt = re.sub(r"\s+", " ", html.unescape(raw_txt).replace("\n", " ")).strip()
+                    if not txt:
+                        continue
+                    dur_ms = ev.get("dDurationMs")
+                    try:
+                        s_ms = float(start_ms)
+                        d_ms = float(dur_ms) if dur_ms is not None else 3500.0
+                    except (TypeError, ValueError):
+                        continue
+                    out.append(
+                        {
+                            "start_sec": round(s_ms / 1000.0, 2),
+                            "end_sec": round((s_ms + max(d_ms, 1500.0)) / 1000.0, 2),
+                            "target_text": txt,
+                        }
+                    )
+                return out
+        except Exception:
+            return []
+
+    # 2. XML formats: classic <text start="..." dur="..."> and srv3 <p t="..." d="...">
+    try:
+        root = ET.fromstring(stripped)
+    except Exception:
+        return []
+
+    captions: list[dict[str, Any]] = []
+    text_elems = root.findall(".//text")
+    if text_elems:
+        for elem in text_elems:
+            try:
+                s = float(elem.attrib.get("start", "0"))
+                d = float(elem.attrib.get("dur", "4"))
+            except (TypeError, ValueError):
+                continue
+            txt = re.sub(r"\s+", " ", html.unescape("".join(elem.itertext())).replace("\n", " ")).strip()
+            if txt:
+                captions.append({"start_sec": round(s, 2), "end_sec": round(s + max(d, 1.5), 2), "target_text": txt})
+        if captions:
+            return captions
+
+    for elem in root.findall(".//p"):
+        if "t" not in elem.attrib:
+            continue
+        try:
+            t_ms = float(elem.attrib.get("t", "0"))
+            d_ms = float(elem.attrib.get("d", "3500"))
+        except (TypeError, ValueError):
+            continue
+        txt = re.sub(r"\s+", " ", html.unescape("".join(elem.itertext())).replace("\n", " ")).strip()
+        if txt:
+            s = t_ms / 1000.0
+            d = d_ms / 1000.0
+            captions.append({"start_sec": round(s, 2), "end_sec": round(s + max(d, 1.5), 2), "target_text": txt})
+
+    return captions
 
 
 def fetch_youtube_metadata_and_captions(video_id: str, preferred_lang: str) -> dict[str, Any]:
-    """Attempt live YouTube oEmbed + timedtext extraction; fall back cleanly if blocked/unavailable."""
-    title = f"YouTube Study Lesson ({video_id})"
-    channel = "YouTube Creator"
+    """Attempt live YouTube oEmbed + watch HTML / Innertube / timedtext extraction; fall back cleanly if blocked."""
+    default_title = f"YouTube Study Lesson ({video_id})"
+    default_channel = "YouTube Creator"
+    title = default_title
+    channel = default_channel
     thumb = f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg"
     captions: list[dict[str, Any]] = []
     caption_source = "none"
     detected_lang = preferred_lang
+    caption_lang: str | None = None
 
     try:
         oembed_url = f"https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v={video_id}&format=json"
-        req = urllib.request.Request(oembed_url, headers={"User-Agent": "Mozilla/5.0"})
+        req = urllib.request.Request(oembed_url, headers={"User-Agent": _YT_BROWSER_HEADERS["User-Agent"]})
         with urllib.request.urlopen(req, timeout=5) as resp:
             meta = json.loads(resp.read().decode("utf-8"))
             title = meta.get("title") or title
@@ -165,49 +511,68 @@ def fetch_youtube_metadata_and_captions(video_id: str, preferred_lang: str) -> d
     except Exception:
         pass
 
-    # Try extracting caption tracks from watch page
-    lang_prefs = {
-        "zh-Hans": ["zh-Hans", "zh-CN", "zh", "zh-TW", "en"],
-        "zh-Hant": ["zh-Hant", "zh-TW", "zh", "zh-HK", "en"],
-        "yue": ["zh-HK", "yue", "zh-Hant", "zh-TW", "zh"],
-        "nl": ["nl", "nl-NL", "en"],
-        "en": ["en", "en-US", "en-GB"],
-    }.get(preferred_lang, ["en", "nl", "zh-Hans", "zh-HK"])
+    tracks: list[dict[str, Any]] = []
 
+    def _merge_video_details(player_data: dict[str, Any] | None) -> None:
+        nonlocal title, channel, thumb
+        vd_title, vd_channel, vd_thumb = _extract_video_details(player_data)
+        if title == default_title and vd_title:
+            title = vd_title
+        if channel == default_channel and vd_channel:
+            channel = vd_channel
+        if thumb.endswith("/hqdefault.jpg") and vd_thumb:
+            thumb = vd_thumb
+
+    # (a) Try extracting ytInitialPlayerResponse captionTracks from watch page HTML
     try:
         watch_url = f"https://www.youtube.com/watch?v={video_id}"
-        req = urllib.request.Request(watch_url, headers={"User-Agent": "Mozilla/5.0", "Accept-Language": "en-US,en;q=0.9"})
+        req = urllib.request.Request(watch_url, headers=_YT_BROWSER_HEADERS)
         with urllib.request.urlopen(req, timeout=6) as resp:
             page_html = resp.read().decode("utf-8", errors="ignore")
-        m = re.search(r'"captionTracks":(\[.*?\])', page_html)
-        if m:
-            tracks = json.loads(m.group(1))
-            chosen = None
-            for pref in lang_prefs:
-                for tr in tracks:
-                    if tr.get("languageCode", "").lower().startswith(pref.lower()):
-                        chosen = tr
-                        break
-                if chosen:
-                    break
-            if not chosen and tracks:
-                chosen = tracks[0]
-            if chosen and chosen.get("baseUrl"):
-                detected_lang = _normalize_yt_lang(chosen.get("languageCode", ""), preferred_lang)
-                cap_url = chosen["baseUrl"]
-                with urllib.request.urlopen(urllib.request.Request(cap_url, headers={"User-Agent": "Mozilla/5.0"}), timeout=6) as cresp:
-                    xml_bytes = cresp.read()
-                root = ET.fromstring(xml_bytes)
-                for elem in root.findall(".//text"):
-                    s = float(elem.attrib.get("start", "0"))
-                    d = float(elem.attrib.get("dur", "4"))
-                    txt = html.unescape("".join(elem.itertext())).replace("\n", " ").strip()
-                    if txt:
-                        captions.append({"start_sec": round(s, 2), "end_sec": round(s + max(d, 1.5), 2), "target_text": txt})
-                if captions:
-                    caption_source = "youtube_captions"
+        player_data, tracks = _extract_player_response_from_html(page_html)
+        _merge_video_details(player_data)
     except Exception:
         pass
+
+    # (b) Fallback to YouTube Innertube /youtubei/v1/player POST (ANDROID -> IOS -> WEB)
+    if not tracks:
+        player_data, tracks = _fetch_innertube_player(video_id)
+        _merge_video_details(player_data)
+
+    # (c) Fallback to direct timedtext track list
+    if not tracks:
+        tracks = _fetch_timedtext_track_list(video_id)
+
+    for chosen in _rank_caption_tracks(tracks, preferred_lang):
+        cap_url = str(chosen.get("baseUrl") or "").strip()
+        if not cap_url:
+            continue
+        candidate_urls = [cap_url]
+        if "fmt=" not in cap_url:
+            sep = "&" if "?" in cap_url else "?"
+            candidate_urls.append(f"{cap_url}{sep}fmt=json3")
+
+        parsed_cues: list[dict[str, Any]] = []
+        for url in candidate_urls:
+            try:
+                with urllib.request.urlopen(
+                    urllib.request.Request(url, headers={"User-Agent": _YT_BROWSER_HEADERS["User-Agent"]}),
+                    timeout=6,
+                ) as cresp:
+                    raw_bytes = cresp.read()
+                parsed_cues = _parse_youtube_captions_payload(raw_bytes)
+                if parsed_cues:
+                    break
+            except Exception:
+                continue
+
+        if parsed_cues:
+            captions = parsed_cues
+            raw_code = str(chosen.get("languageCode") or "").strip()
+            detected_lang = _normalize_yt_lang(raw_code, preferred_lang)
+            caption_lang = raw_code or detected_lang
+            caption_source = "youtube_asr" if _is_asr_track(chosen) else "youtube_captions"
+            break
 
     return {
         "title": title,
@@ -216,6 +581,7 @@ def fetch_youtube_metadata_and_captions(video_id: str, preferred_lang: str) -> d
         "captions": captions,
         "caption_source": caption_source,
         "detected_lang": detected_lang,
+        "caption_lang": caption_lang,
     }
 
 

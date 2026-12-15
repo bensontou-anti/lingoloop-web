@@ -48,6 +48,15 @@
               <path d="m6 9 6 6 6-6"/>
             </svg>
           </button>
+          <button type="button" id="open-auth-btn" class="auth-pill-btn" aria-haspopup="dialog" aria-controls="auth-modal" title="Sign in or view your account">
+            <span id="auth-btn-avatar" class="auth-avatar-badge" aria-hidden="true">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/>
+                <circle cx="12" cy="7" r="4"/>
+              </svg>
+            </span>
+            <span id="auth-btn-label" class="auth-btn-label">Sign In</span>
+          </button>
           <button type="button" id="theme-toggle-btn" class="icon-circle-btn" aria-label="Toggle dark mode" title="Toggle light/dark theme">
             <span id="theme-toggle-icon" aria-hidden="true" style="display: inline-flex; align-items: center; justify-content: center;">
               <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -194,7 +203,7 @@
                   <button type="button" id="source-mode-auto" class="chip-btn" data-source-mode="auto" aria-pressed="false">Auto-detect</button>
                 </div>
 
-                <button type="button" id="toggle-advanced-ingest" class="yt-advanced-toggle">
+                <button type="button" id="toggle-advanced-ingest" class="yt-advanced-toggle" aria-expanded="false" aria-controls="yt-advanced-panel">
                   + Optional: Custom clip range or paste transcript (.srt / .vtt / text)
                 </button>
 
@@ -228,7 +237,7 @@
                     </label>
                     <label class="form-field">
                       <span>Custom End (sec)</span>
-                      <input id="ingest-end-sec" type="number" min="10" placeholder="Auto" class="form-control" />
+                      <input id="ingest-end-sec" type="number" min="1" placeholder="Auto" class="form-control" />
                     </label>
                   </div>
                   <label class="form-field">
@@ -240,6 +249,8 @@
                     <span>Re-translate with Gemini even if video was previously cached</span>
                   </label>
                 </div>
+
+                <div id="ingest-status-banner" class="ingest-status-banner" role="status" aria-live="polite" hidden></div>
               </form>
 
               <button type="button" id="go-explore-btn" class="btn-secondary" data-nav="explore" style="min-height: 36px; font-size: 13px;">
@@ -250,204 +261,281 @@
         </div>
       </section>
 
-      <!-- VIEW 2: EXPLORE CURATED LESSONS (Stitch ExploreCuratedLessons.html) -->
-      <section id="view-explore" class="main-container" aria-label="Explore Curated Lessons" hidden>
-        <div class="explore-header">
-          <h1 class="explore-title">Explore Curated Lessons</h1>
-          <p class="explore-subtitle">
-            Pick a documentary or studio story matched to your level, auto-split into focused 3-watch segments.
-          </p>
-        </div>
+      <!-- VIEW 2: EXPLORE CURATED LESSONS (Stitch ExploreCuratedLessons.html 30% / 70% Split) -->
+      <section id="view-explore" class="discover-split explore-split" aria-label="Explore Curated Lessons" hidden>
 
-        <div id="interest-filter-row" class="filter-row" role="group" aria-label="Filter by interest">
-          <button type="button" class="chip-btn" data-filter="all" aria-pressed="true">All Interests</button>
-          <button type="button" class="chip-btn" data-filter="tech" aria-pressed="false">Tech &amp; AI</button>
-          <button type="button" class="chip-btn" data-filter="cooking" aria-pressed="false">Cooking</button>
-          <button type="button" class="chip-btn" data-filter="travel" aria-pressed="false">Travel</button>
-          <button type="button" class="chip-btn" data-filter="music" aria-pressed="false">Music</button>
-          <button type="button" class="chip-btn" data-filter="daily" aria-pressed="false">Daily Life</button>
-          <button type="button" class="chip-btn" data-filter="business" aria-pressed="false">Business</button>
-        </div>
+        <!-- Left Column (30%): Vertical Explore Filters Sidebar -->
+        <aside aria-label="Explore Filters" class="setup-sidebar explore-sidebar">
+          <div class="setup-header">
+            <div>
+              <h2 class="setup-title">Explore Filters</h2>
+              <p class="setup-sub">Filter by language, level &amp; topic</p>
+            </div>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="color: var(--secondary); flex-shrink: 0;">
+              <line x1="4" y1="21" x2="4" y2="14"/>
+              <line x1="4" y1="10" x2="4" y2="3"/>
+              <line x1="12" y1="21" x2="12" y2="12"/>
+              <line x1="12" y1="8" x2="12" y2="3"/>
+              <line x1="20" y1="21" x2="20" y2="16"/>
+              <line x1="20" y1="12" x2="20" y2="3"/>
+              <line x1="1" y1="14" x2="7" y2="14"/>
+              <line x1="9" y1="8" x2="15" y2="8"/>
+              <line x1="17" y1="16" x2="23" y2="16"/>
+            </svg>
+          </div>
 
-        <div id="video-grid" class="video-grid"></div>
+          <!-- 1. Target Language Filter Pills -->
+          <div class="setup-group" role="group" aria-label="Target Language">
+            <span class="setup-label">Target Language</span>
+            <div id="explore-lang-menu" class="target-lang-menu">
+              <button type="button" class="target-lang-item" data-explore-lang="all" aria-pressed="true">
+                <span>All Languages</span>
+                <span class="target-native-tag">ALL</span>
+              </button>
+              <button type="button" class="target-lang-item" data-explore-lang="zh-Hans" aria-pressed="false">
+                <span>Mandarin</span>
+                <span class="target-native-tag">普通话</span>
+              </button>
+              <button type="button" class="target-lang-item" data-explore-lang="nl" aria-pressed="false">
+                <span>Dutch</span>
+                <span class="target-native-tag">Nederlands</span>
+              </button>
+              <button type="button" class="target-lang-item" data-explore-lang="en" aria-pressed="false">
+                <span>English</span>
+                <span class="target-native-tag">EN</span>
+              </button>
+              <button type="button" class="target-lang-item" data-explore-lang="yue" aria-pressed="false">
+                <span>Cantonese</span>
+                <span class="target-native-tag">廣東話</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- 2. CEFR Level 3x2 Grid -->
+          <div class="setup-group" role="group" aria-label="CEFR Level">
+            <div style="display: flex; align-items: center; justify-content: space-between;">
+              <span class="setup-label">CEFR Level</span>
+              <button type="button" id="explore-cefr-reset" class="explore-reset-btn">All Levels</button>
+            </div>
+            <div id="explore-cefr-menu" class="cefr-grid">
+              <button type="button" class="cefr-item" data-explore-cefr="A1" aria-pressed="false">A1</button>
+              <button type="button" class="cefr-item" data-explore-cefr="A2" aria-pressed="false">A2</button>
+              <button type="button" class="cefr-item" data-explore-cefr="B1" aria-pressed="false">B1</button>
+              <button type="button" class="cefr-item" data-explore-cefr="B2" aria-pressed="false">B2</button>
+              <button type="button" class="cefr-item" data-explore-cefr="C1" aria-pressed="false">C1</button>
+              <button type="button" class="cefr-item" data-explore-cefr="C2" aria-pressed="false">C2</button>
+            </div>
+          </div>
+
+          <!-- 3. Vertical Interest Categories List -->
+          <div class="setup-group explore-interest-group" role="group" aria-label="Filter by interest">
+            <span class="setup-label">Interest Categories</span>
+            <div id="interest-filter-row" class="explore-interest-list">
+              <button type="button" class="chip-btn" data-filter="all" aria-pressed="true">All Interests</button>
+              <button type="button" class="chip-btn" data-filter="tech" aria-pressed="false">Tech &amp; AI</button>
+              <button type="button" class="chip-btn" data-filter="cooking" aria-pressed="false">Cooking</button>
+              <button type="button" class="chip-btn" data-filter="travel" aria-pressed="false">Travel</button>
+              <button type="button" class="chip-btn" data-filter="music" aria-pressed="false">Music</button>
+              <button type="button" class="chip-btn" data-filter="daily" aria-pressed="false">Daily Life</button>
+              <button type="button" class="chip-btn" data-filter="business" aria-pressed="false">Business</button>
+            </div>
+          </div>
+        </aside>
+
+        <!-- Right Column (70%): Explore Heading & Curated Lesson Cards Grid -->
+        <section aria-labelledby="explore-heading" class="explore-pane">
+          <div class="explore-header">
+            <div class="explore-header-row">
+              <div>
+                <h1 id="explore-heading" class="explore-title">Explore Curated Lessons</h1>
+                <p class="explore-subtitle">
+                  Pick a documentary or studio story matched to your level, auto-split into focused 3-watch segments.
+                </p>
+              </div>
+              <span id="explore-results-count" class="mono-badge">6 lessons</span>
+            </div>
+          </div>
+
+          <div id="video-grid" class="video-grid"></div>
+        </section>
       </section>
 
-      <!-- VIEW 3: MY LESSONS (Stitch LessonPlayerDesktop.html) -->
-      <section id="view-lesson" class="main-container" aria-label="3-Watch Lesson Workspace" hidden>
-        <div class="lesson-header">
-          <div>
-            <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
-              <button type="button" id="back-to-discover-btn" class="btn-secondary" style="min-height: 32px; padding: 4px 12px; font-size: 12px;">← All Lessons</button>
+      <!-- VIEW 3: MY LESSONS (Stitch LessonPlayerDesktop.html 30% / 70% Split) -->
+      <section id="view-lesson" class="discover-split lesson-split" aria-label="3-Watch Lesson Workspace" hidden>
+
+        <!-- Left Column (30%): Lesson Header, Auto-Split Segments, Synced Transcript & AI-Selected Vocabulary -->
+        <aside aria-label="Lesson Context Sidebar" class="setup-sidebar lesson-sidebar">
+          <div class="lesson-sidebar-header">
+            <div class="lesson-sidebar-meta">
+              <button type="button" id="back-to-discover-btn" class="btn-secondary lesson-back-btn">← All Lessons</button>
+              <span id="lesson-duration-pill" class="mono-badge lesson-duration-pill">1 segment</span>
+            </div>
+            <div class="lesson-meta-tags">
               <span id="lesson-lang-cefr" class="mono-sm" style="color: var(--secondary);">Mandarin · B1</span>
               <span aria-hidden="true" class="mono-sm" style="color: var(--on-surface-variant);">·</span>
               <span id="lesson-channel" class="mono-sm" style="color: var(--on-surface-variant);"></span>
             </div>
             <h1 id="lesson-title" class="lesson-title">Loading lesson...</h1>
           </div>
-          <span id="lesson-duration-pill" class="mono-badge" style="padding: 6px 14px; border-radius: var(--radius-full); background: var(--surface-container-low); border: 1px solid var(--outline-variant); color: var(--on-surface-variant);">1 segment</span>
-        </div>
 
-        <!-- Full-Width 4-Step Strictly Locked Progression Stepper (Stitch LessonPlayerDesktop.html) -->
-        <div class="stepper-box" aria-label="3-Watch & Practice Progression">
-          <ol class="stepper-grid">
-            <li>
-              <button type="button" id="step-btn-1" class="step-btn is-active" data-step="1">
-                <span class="step-badge">1</span>
-                <span>
-                  <span class="step-title">1. Translated Context</span>
-                  <span id="step-sub-1" class="step-sub">0% / 90%</span>
-                </span>
-              </button>
-            </li>
-            <li>
-              <button type="button" id="step-btn-2" class="step-btn is-locked" data-step="2">
-                <span class="step-badge"></span>
-                <span>
-                  <span class="step-title">2. Target Subtitles</span>
-                  <span id="step-sub-2" class="step-sub">Locked</span>
-                </span>
-              </button>
-            </li>
-            <li>
-              <button type="button" id="step-btn-3" class="step-btn is-locked" data-step="3">
-                <span class="step-badge"></span>
-                <span>
-                  <span class="step-title">3. Pure Listening</span>
-                  <span id="step-sub-3" class="step-sub">Locked</span>
-                </span>
-              </button>
-            </li>
-            <li>
-              <button type="button" id="step-btn-4" class="step-btn is-locked" data-step="4">
-                <span class="step-badge"></span>
-                <span>
-                  <span class="step-title">4. 3 Practice Sessions</span>
-                  <span id="step-sub-4" class="step-sub">Locked</span>
-                </span>
-              </button>
-            </li>
-          </ol>
-        </div>
+          <div class="setup-group lesson-rail-section" role="group" aria-label="Auto-Split Segments">
+            <div class="rail-panel-header">
+              <h2 class="setup-label lesson-section-label">Auto-Split Segments</h2>
+              <span id="rail-segment-count" class="mono-sm" style="color: var(--on-surface-variant);">1 part</span>
+            </div>
+            <div id="segment-selector-list" class="lesson-segment-list"></div>
+          </div>
 
-        <div class="lesson-grid">
-          <!-- LEFT COLUMN (8fr): Video Player + Editorial Subtitle Stage / Practice Arena -->
-          <div class="lesson-primary-col">
+          <div class="setup-group lesson-rail-section lesson-rail-divider" role="region" aria-label="Synced Transcript">
+            <div class="rail-panel-header">
+              <h2 class="setup-label lesson-section-label">Synced Transcript</h2>
+              <span id="rail-transcript-mode" class="mono-badge">Translated</span>
+            </div>
+            <div id="rail-transcript-list" class="transcript-list"></div>
+          </div>
 
-            <!-- 16:9 Video Player -->
-            <div class="player-shell">
-              <div class="player-aspect">
-                <div id="yt-player-mount" class="yt-iframe-target" hidden></div>
-                <div id="study-player-visual" class="player-fallback-stage">
-                  <div class="player-fallback-scrim"></div>
-                  <div style="position: relative; z-index: 2; padding: 12px 16px; display: flex; justify-content: space-between; align-items: center; gap: 10px;">
-                    <span id="player-stage-pill" class="mono-badge" style="background: rgba(14,13,21,0.86); color: #E5E1EC;">Watch 1 · Translated Context</span>
-                    <button type="button" id="toggle-yt-mode-btn" class="btn-secondary" style="min-height: 28px; padding: 3px 12px; font-size: 11px; background: rgba(14,13,21,0.86); color: #E5E1EC; border-color: rgba(255,255,255,0.22);">
-                      Use Live YouTube Embed
-                    </button>
-                  </div>
-                  <div style="position: relative; z-index: 2; padding: 16px 20px; text-align: center; color: #E5E1EC;">
-                    <div id="video-overlay-caption" style="font-size: 16px; font-weight: 500; text-shadow: 0 2px 8px rgba(0,0,0,0.85);"></div>
-                  </div>
+          <div class="setup-group lesson-rail-section lesson-rail-divider" role="region" aria-label="AI-Selected Vocabulary">
+            <div class="rail-panel-header">
+              <h2 class="setup-label lesson-section-label">AI-Selected Vocabulary</h2>
+              <span id="rail-vocab-cefr" class="mono-badge">B1</span>
+            </div>
+            <div id="rail-vocab-list" class="lesson-vocab-list"></div>
+          </div>
+        </aside>
+
+        <!-- Right Column (70%): 4-Step Progression Stepper, 16:9 Video Player & Editorial Subtitle Stage / Practice Arena -->
+        <section aria-label="Lesson Player Workspace" class="lesson-pane">
+
+          <!-- 4-Step Strictly Locked Progression Stepper -->
+          <div class="stepper-box" aria-label="3-Watch & Practice Progression">
+            <ol class="stepper-grid">
+              <li>
+                <button type="button" id="step-btn-1" class="step-btn is-active" data-step="1">
+                  <span class="step-badge">1</span>
+                  <span>
+                    <span class="step-title">1. Translated Context</span>
+                    <span id="step-sub-1" class="step-sub">0% / 90%</span>
+                  </span>
+                </button>
+              </li>
+              <li>
+                <button type="button" id="step-btn-2" class="step-btn is-locked" data-step="2">
+                  <span class="step-badge"></span>
+                  <span>
+                    <span class="step-title">2. Target Subtitles</span>
+                    <span id="step-sub-2" class="step-sub">Locked</span>
+                  </span>
+                </button>
+              </li>
+              <li>
+                <button type="button" id="step-btn-3" class="step-btn is-locked" data-step="3">
+                  <span class="step-badge"></span>
+                  <span>
+                    <span class="step-title">3. Pure Listening</span>
+                    <span id="step-sub-3" class="step-sub">Locked</span>
+                  </span>
+                </button>
+              </li>
+              <li>
+                <button type="button" id="step-btn-4" class="step-btn is-locked" data-step="4">
+                  <span class="step-badge"></span>
+                  <span>
+                    <span class="step-title">4. 3 Practice Sessions</span>
+                    <span id="step-sub-4" class="step-sub">Locked</span>
+                  </span>
+                </button>
+              </li>
+            </ol>
+          </div>
+
+          <!-- 16:9 Embedded Video Player (Right-hand side panel) -->
+          <div class="player-shell">
+            <div class="player-aspect">
+              <div id="yt-player-mount" class="yt-iframe-target" hidden></div>
+              <div id="study-player-visual" class="player-fallback-stage">
+                <div class="player-fallback-scrim"></div>
+                <div style="position: relative; z-index: 2; padding: 12px 16px; display: flex; justify-content: space-between; align-items: center; gap: 10px;">
+                  <span id="player-stage-pill" class="mono-badge" style="background: rgba(14,13,21,0.86); color: #E5E1EC;">Watch 1 · Translated Context</span>
                 </div>
-              </div>
-
-              <div class="player-controls-bar">
-                <div id="player-scrubber-track" class="player-scrubber-track" role="slider" aria-label="Lesson playback timeline" tabindex="0">
-                  <div id="player-scrubber-fill" class="player-scrubber-fill" style="width: 0%;"></div>
-                </div>
-                <div style="display: flex; align-items: center; justify-content: space-between; width: 100%; gap: 10px; flex-wrap: wrap;">
-                  <div style="display: flex; align-items: center; gap: 10px;">
-                    <button type="button" id="player-play-btn" class="btn-primary" style="min-height: 36px; padding: 6px 16px; font-size: 13px;">▶ Play</button>
-                    <button type="button" id="player-replay-line-btn" class="btn-secondary" style="min-height: 36px; padding: 6px 12px; font-size: 12px; background: rgba(255,255,255,0.1); color: #E5E1EC; border-color: rgba(255,255,255,0.2);">↺ Replay Line</button>
-                    <span id="player-time-readout" class="mono-sm">0:00 / 0:00</span>
-                  </div>
-                  <div style="display: flex; align-items: center; gap: 8px;">
-                    <button type="button" id="player-speak-btn" class="btn-secondary" style="min-height: 32px; padding: 4px 12px; font-size: 11px; background: rgba(255,255,255,0.1); color: #E5E1EC; border-color: rgba(255,255,255,0.2);" title="Speak current line aloud">🔊 Speak</button>
-                  </div>
+                <div style="position: relative; z-index: 2; padding: 16px 20px; text-align: center; color: #E5E1EC;">
+                  <div id="video-overlay-caption" style="font-size: 16px; font-weight: 500; text-shadow: 0 2px 8px rgba(0,0,0,0.85);"></div>
                 </div>
               </div>
             </div>
 
-            <!-- Watch Mode: Editorial Subtitle Stage -->
-            <div id="watch-stage-panel" class="subtitle-stage-card">
-              <div class="stage-toolbar">
-                <label id="lesson-phonetic-wrap" class="switch-label">
-                  <span>Pinyin / Jyutping</span>
-                  <button id="lesson-phonetics-toggle" type="button" role="switch" aria-checked="true" class="switch-btn">
-                    <span class="switch-thumb"></span>
+            <div class="player-controls-bar">
+              <div id="player-scrubber-track" class="player-scrubber-track" role="slider" aria-label="Lesson playback timeline" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" tabindex="0">
+                <div id="player-scrubber-fill" class="player-scrubber-fill" style="width: 0%;"></div>
+              </div>
+              <div style="display: flex; align-items: center; justify-content: space-between; width: 100%; gap: 10px; flex-wrap: wrap;">
+                <div style="display: flex; align-items: center; gap: 10px;">
+                  <button type="button" id="player-play-btn" class="btn-primary" style="min-height: 36px; padding: 6px 16px; font-size: 13px;">▶ Play</button>
+                  <button type="button" id="player-replay-line-btn" class="btn-secondary" style="min-height: 36px; padding: 6px 12px; font-size: 12px; background: rgba(255,255,255,0.1); color: #E5E1EC; border-color: rgba(255,255,255,0.2);">↺ Replay Line</button>
+                  <span id="player-time-readout" class="mono-sm">0:00 / 0:00</span>
+                </div>
+                <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                  <button type="button" id="player-speak-btn" class="btn-secondary" style="min-height: 32px; padding: 4px 12px; font-size: 11px; background: rgba(255,255,255,0.1); color: #E5E1EC; border-color: rgba(255,255,255,0.2);" title="Speak current line aloud">🔊 Speak</button>
+                  <button type="button" id="toggle-yt-mode-btn" class="btn-secondary" style="min-height: 32px; padding: 4px 12px; font-size: 11px; background: rgba(255,255,255,0.1); color: #E5E1EC; border-color: rgba(255,255,255,0.2);" aria-pressed="false">
+                    Use Live YouTube Embed
                   </button>
-                </label>
-                <div class="speed-group" role="group" aria-label="Playback speed">
-                  <button type="button" class="speed-pill" data-speed="0.75" aria-pressed="false">0.75x</button>
-                  <button type="button" class="speed-pill" data-speed="1" aria-pressed="true">1.0x</button>
-                  <button type="button" class="speed-pill" data-speed="1.25" aria-pressed="false">1.25x</button>
                 </div>
               </div>
-
-              <div id="subtitle-stage" class="subtitle-stage-body">
-                <p id="stage-phonetic-line" class="subtitle-phonetic-line" hidden></p>
-                <p id="stage-main-line" class="subtitle-main-text">Press Play to start Watch 1 (Translated Context).</p>
-                <p id="stage-helper-text" class="subtitle-helper">Watch 1 displays only the translated language so you grasp the full story and context first.</p>
-              </div>
-
-              <div class="coverage-meter">
-                <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12px;">
-                  <span id="coverage-label" style="font-weight: 600;">Watch 1 Coverage Progress</span>
-                  <span id="coverage-pct-text" class="mono-sm" style="color: var(--primary);">0% / 90% required</span>
-                </div>
-                <div class="coverage-track">
-                  <div id="coverage-fill" class="coverage-fill" style="width: 0%;"></div>
-                </div>
-              </div>
-            </div>
-
-            <!-- Step 4: 3-Session Progressive Practice Arena -->
-            <div id="practice-arena-panel" class="practice-card" hidden>
-              <div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px;">
-                <div>
-                  <h2 style="margin: 0; font-size: 18px; font-weight: 600;">3-Session Vocabulary Practice</h2>
-                  <p style="margin: 2px 0 0; font-size: 12px; color: var(--on-surface-variant);">Complete Sessions 1 → 2 → 3 sequentially to master your segment vocabulary.</p>
-                </div>
-                <span id="practice-vocab-count" class="mono-badge">0 words</span>
-              </div>
-
-              <div class="session-tabs" role="tablist" aria-label="Practice Sessions">
-                <button type="button" id="tab-session-1" class="session-tab-btn" data-session="1" role="tab" aria-selected="true">1. Meaning Match</button>
-                <button type="button" id="tab-session-2" class="session-tab-btn" data-session="2" role="tab" aria-selected="false" disabled>2. Audio Cloze 🔒</button>
-                <button type="button" id="tab-session-3" class="session-tab-btn" data-session="3" role="tab" aria-selected="false" disabled>3. Active Recall 🔒</button>
-              </div>
-
-              <div id="exercise-question-body" style="display: flex; flex-direction: column; gap: 12px;"></div>
             </div>
           </div>
 
-          <!-- RIGHT COLUMN (4fr Context Rail) -->
-          <aside class="lesson-rail-col" aria-label="Lesson Context Rail">
-            <div class="rail-panel">
-              <div class="rail-panel-header">
-                <h2 class="rail-panel-title">Auto-Split Segments</h2>
-                <span id="rail-segment-count" class="mono-sm" style="color: var(--on-surface-variant);">1 part</span>
+          <!-- Watch Mode: Editorial Subtitle Stage -->
+          <div id="watch-stage-panel" class="subtitle-stage-card">
+            <div class="stage-toolbar">
+              <label id="lesson-phonetic-wrap" class="switch-label">
+                <span>Pinyin / Jyutping</span>
+                <button id="lesson-phonetics-toggle" type="button" role="switch" aria-checked="true" class="switch-btn">
+                  <span class="switch-thumb"></span>
+                </button>
+              </label>
+              <div class="speed-group" role="group" aria-label="Playback speed">
+                <button type="button" class="speed-pill" data-speed="0.75" aria-pressed="false">0.75x</button>
+                <button type="button" class="speed-pill" data-speed="1" aria-pressed="true">1.0x</button>
+                <button type="button" class="speed-pill" data-speed="1.25" aria-pressed="false">1.25x</button>
               </div>
-              <div id="segment-selector-list" style="display: flex; flex-direction: column; gap: 6px;"></div>
             </div>
 
-            <div class="rail-panel">
-              <div class="rail-panel-header">
-                <h2 class="rail-panel-title">Synced Transcript</h2>
-                <span id="rail-transcript-mode" class="mono-badge">Translated</span>
-              </div>
-              <div id="rail-transcript-list" class="transcript-list"></div>
+            <div id="subtitle-stage" class="subtitle-stage-body">
+              <p id="stage-phonetic-line" class="subtitle-phonetic-line" hidden></p>
+              <p id="stage-main-line" class="subtitle-main-text">Press Play to start Watch 1 (Translated Context).</p>
+              <p id="stage-helper-text" class="subtitle-helper">Watch 1 displays only the translated language so you grasp the full story and context first.</p>
             </div>
 
-            <div class="rail-panel">
-              <div class="rail-panel-header">
-                <h2 class="rail-panel-title">AI-Selected Vocabulary</h2>
-                <span id="rail-vocab-cefr" class="mono-badge">B1</span>
+            <div class="coverage-meter">
+              <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12px;">
+                <span id="coverage-label" style="font-weight: 600;">Watch 1 Coverage Progress</span>
+                <span id="coverage-pct-text" class="mono-sm" style="color: var(--primary);">0% / 90% required</span>
               </div>
-              <div id="rail-vocab-list" style="display: flex; flex-direction: column; gap: 6px;"></div>
+              <div class="coverage-track">
+                <div id="coverage-fill" class="coverage-fill" style="width: 0%;"></div>
+              </div>
             </div>
-          </aside>
-        </div>
+          </div>
+
+          <!-- Step 4: 3-Session Progressive Practice Arena -->
+          <div id="practice-arena-panel" class="practice-card" hidden>
+            <div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px;">
+              <div>
+                <h2 style="margin: 0; font-size: 18px; font-weight: 600;">3-Session Vocabulary Practice</h2>
+                <p style="margin: 2px 0 0; font-size: 12px; color: var(--on-surface-variant);">Complete Sessions 1 → 2 → 3 sequentially to master your segment vocabulary.</p>
+              </div>
+              <span id="practice-vocab-count" class="mono-badge">0 words</span>
+            </div>
+
+            <div class="session-tabs" role="tablist" aria-label="Practice Sessions">
+              <button type="button" id="tab-session-1" class="session-tab-btn" data-session="1" role="tab" aria-selected="true">1. Meaning Match</button>
+              <button type="button" id="tab-session-2" class="session-tab-btn" data-session="2" role="tab" aria-selected="false" disabled>2. Audio Cloze 🔒</button>
+              <button type="button" id="tab-session-3" class="session-tab-btn" data-session="3" role="tab" aria-selected="false" disabled>3. Active Recall 🔒</button>
+            </div>
+
+            <div id="exercise-question-body" style="display: flex; flex-direction: column; gap: 12px;"></div>
+          </div>
+
+        </section>
       </section>
     </main>
 
@@ -524,6 +612,100 @@
             <button type="submit" class="btn-primary">Save Preferences</button>
           </div>
         </form>
+      </div>
+    </div>
+
+    <!-- AUTH & ACCOUNT MODAL -->
+    <div id="auth-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="auth-modal-title">
+      <div class="modal-panel auth-modal-panel">
+        <div class="auth-modal-top">
+          <div class="modal-header">
+            <span id="auth-modal-badge" class="mono-badge" style="align-self: flex-start;">Account</span>
+            <h2 id="auth-modal-title" class="modal-title">Sign In to LingoLoop</h2>
+            <p id="auth-modal-subtitle" class="modal-subtitle">Sync your 3-watch progress, vocabulary mastery, and language preferences across sessions.</p>
+          </div>
+          <button type="button" id="close-auth-modal" class="icon-circle-btn modal-close-btn" aria-label="Close account modal" title="Close">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="18" y1="6" x2="6" y2="18"/>
+              <line x1="6" y1="6" x2="18" y2="18"/>
+            </svg>
+          </button>
+        </div>
+
+        <!-- Signed-Out View: Login / Register + Test Account Quick Login -->
+        <div id="auth-signed-out-view" class="auth-view-section">
+          <div class="auth-mode-tabs" role="tablist" aria-label="Authentication mode">
+            <button type="button" id="auth-tab-login" class="auth-mode-tab" role="tab" aria-selected="true" data-auth-mode="login">Sign In</button>
+            <button type="button" id="auth-tab-register" class="auth-mode-tab" role="tab" aria-selected="false" data-auth-mode="register">Create Account</button>
+          </div>
+
+          <form id="auth-form" class="auth-form" novalidate>
+            <label id="auth-display-name-field" class="form-field" hidden>
+              <span>Display Name</span>
+              <input id="auth-display-name" type="text" class="form-control" autocomplete="name" placeholder="e.g. Alex Chen" />
+            </label>
+
+            <label class="form-field">
+              <span>Email Address</span>
+              <input id="auth-email" type="email" class="form-control" autocomplete="email" placeholder="you@example.com" required />
+            </label>
+
+            <label class="form-field">
+              <span>Password</span>
+              <input id="auth-password" type="password" class="form-control" autocomplete="current-password" placeholder="At least 6 characters" required />
+            </label>
+
+            <div id="auth-error-msg" class="auth-error-alert" role="alert" aria-live="polite" hidden></div>
+
+            <button type="submit" id="auth-submit-btn" class="btn-primary auth-submit-btn">Sign In</button>
+          </form>
+
+          <div class="auth-demo-box">
+            <div class="auth-demo-header">
+              <span class="mono-badge auth-demo-badge">Test Account</span>
+              <span class="auth-demo-caption">Try pre-seeded preferences &amp; progress</span>
+            </div>
+            <div class="auth-demo-creds">
+              <span>Email: <code id="auth-test-email">test@lingoloop.app</code></span>
+              <span>Password: <code id="auth-test-password">lingoloop123</code></span>
+            </div>
+            <button type="button" id="auth-demo-login-btn" class="btn-secondary auth-demo-btn">
+              Sign in as Test Account
+            </button>
+          </div>
+        </div>
+
+        <!-- Signed-In View: Profile Summary, Progress Stats & Sign Out -->
+        <div id="auth-signed-in-view" class="auth-view-section" hidden>
+          <div class="auth-profile-card">
+            <div id="auth-account-avatar" class="auth-account-avatar" aria-hidden="true">AL</div>
+            <div class="auth-profile-meta">
+              <h3 id="auth-account-name" class="auth-account-name">Learner</h3>
+              <p id="auth-account-email" class="auth-account-email">learner@lingoloop.app</p>
+              <span id="auth-account-lang-summary" class="mono-badge auth-account-lang">English → Mandarin · B1</span>
+            </div>
+          </div>
+
+          <div class="auth-stats-grid" aria-label="Learning progress summary">
+            <div class="auth-stat-card">
+              <span id="auth-stat-started" class="auth-stat-value">0</span>
+              <span class="auth-stat-label">Segments Started</span>
+            </div>
+            <div class="auth-stat-card">
+              <span id="auth-stat-completed" class="auth-stat-value">0</span>
+              <span class="auth-stat-label">Segments Completed</span>
+            </div>
+            <div class="auth-stat-card">
+              <span id="auth-stat-mastered" class="auth-stat-value">0</span>
+              <span class="auth-stat-label">Words Mastered</span>
+            </div>
+          </div>
+
+          <div class="auth-account-actions">
+            <button type="button" id="auth-open-prefs-btn" class="btn-secondary">Preferences</button>
+            <button type="button" id="auth-logout-btn" class="btn-danger-outline">Sign Out</button>
+          </div>
+        </div>
       </div>
     </div>
 
